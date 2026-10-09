@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Amazon.Runtime;
@@ -118,9 +119,12 @@ namespace BlogPublisher.Domain
 
                 try
                 {
-                    var line = File.ReadAllLines(AccessKeyFile)[1];
-                    var fields = line.Split(',');
-                    return new BasicAWSCredentials(fields[2], fields[3]);
+                    var lines = File.ReadAllLines(AccessKeyFile);
+                    var headers = lines[0].Split(',').Select(h => h.ToUpper()).ToList();
+                    var fields = lines[1].Split(',');
+                    var accessKeyId = fields[headers.IndexOf("ACCESS KEY ID")];
+                    var secretAccessKey = fields[headers.IndexOf("SECRET ACCESS KEY")];
+                    return new BasicAWSCredentials(accessKeyId, secretAccessKey);
                 }
                 catch
                 {
