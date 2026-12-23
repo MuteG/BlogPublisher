@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -8,6 +9,8 @@ namespace BlogPublisher.Domain;
 
 public class PublishFileJudge
 {
+    private const int HashLength = 32;
+
     private readonly Dictionary<string, string> _dict;
 
     public PublishFileJudge()
@@ -20,12 +23,14 @@ public class PublishFileJudge
         var setting = Setting.GetInstance();
         ResetPublishFolder(setting);
         var files = new PublishFileCollection(setting.PublishDirectory);
-        if (string.IsNullOrEmpty(setting.LocalBlogDirectory) || !Directory.Exists(setting.LocalBlogDirectory))
+        var localFiles = Directory.GetFiles(setting.LocalBlogDirectory, "*.*", SearchOption.AllDirectories);
+        if (localFiles.Length == 0)
         {
-            return files;
+            // 避免 hugo 尚未生成或选错文件夹时，把已发布的文件全部判定为无用文件
+            throw new InvalidOperationException("本地博客文件夹中没有任何文件，请确认博客是否已生成。");
         }
 
-        foreach (var file in Directory.GetFiles(setting.LocalBlogDirectory, "*.*", SearchOption.AllDirectories))
+        foreach (var file in localFiles)
         {
             if (_dict.ContainsKey(file))
             {
@@ -46,12 +51,48 @@ public class PublishFileJudge
             }
         }
 
-        if (files.Count > 0)
+        if (setting.DeleteRemovedFiles)
         {
-            SavePublishFileHashDictionary(_dict);
+            CollectRemovedFiles(setting, localFiles, files);
         }
 
         return files;
+    }
+
+    /// <summary>
+    /// 找出曾经发布过、但本地已经不存在的文件。
+    /// 只以发布记录为准，不会涉及存储桶中由其他途径上传的文件
+    /// </summary>
+    private void CollectRemovedFiles(Setting setting, IEnumerable<string> localFiles, PublishFileCollection files)
+    {
+        // S3 的键区分大小写，因此按区分大小写比较
+        var localPaths = localFiles
+            .Select(f => Path.GetRelativePath(setting.LocalBlogDirectory, f))
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var file in _dict.Keys.ToList())
+        {
+            var relativePath = Path.GetRelativePath(setting.LocalBlogDirectory, file);
+            // 忽略其他博客文件夹的发布记录
+            if (Path.IsPathRooted(relativePath) ||
+                relativePath.Split(Path.DirectorySeparatorChar)[0] == "..")
+            {
+                continue;
+            }
+
+            if (!localPaths.Contains(relativePath))
+            {
+                files.AddRemoved(relativePath);
+                _dict.Remove(file);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 记录本次发布文件的哈希值，应在发布成功之后调用
+    /// </summary>
+    public void SaveHashes()
+    {
+        SavePublishFileHashDictionary(_dict);
     }
 
     private Dictionary<string, string> LoadPublishFileHashDictionary()
@@ -63,10 +104,12 @@ public class PublishFileJudge
             var lines = File.ReadAllLines(setting.PublishFileHashDictionary);
             foreach (var line in lines)
             {
-                var pair = line.Split(',');
-                if (pair.Length >= 2)
+                // 文件路径中可能含有逗号，以最后一个逗号作为分隔
+                var index = line.LastIndexOf(',');
+                // 旧版本会把含有逗号的路径截断，忽略这种无效的记录
+                if (index > 0 && line.Length - index - 1 == HashLength)
                 {
-                    dict[pair[0]] = pair[1];
+                    dict[line.Substring(0, index)] = line.Substring(index + 1);
                 }
             }
         }

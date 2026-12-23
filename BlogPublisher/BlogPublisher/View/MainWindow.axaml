@@ -6,7 +6,7 @@
         mc:Ignorable="d"
         x:Class="BlogPublisher.View.MainWindow"
         x:DataType="model:MainModel"
-        Title="博客发布工具" Height="350" Width="700" WindowStartupLocation="CenterScreen"
+        Title="博客发布工具" Height="350" Width="780" WindowStartupLocation="CenterScreen"
         Loaded="Window_Loaded">
     <Window.DataContext>
         <model:MainModel/>
@@ -49,6 +49,8 @@
         <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="15">
             <CheckBox x:Name="ChkPreviewBeforePublish" VerticalAlignment="Center"
                       Content="预览发布文件" IsChecked="{Binding Setting.PreviewBeforePublish}"/>
+            <CheckBox x:Name="ChkDeleteRemovedFiles" VerticalAlignment="Center"
+                      Content="删除无用文件" IsChecked="{Binding Setting.DeleteRemovedFiles}"/>
             <CheckBox x:Name="ChkPublishChangedFileOnly" VerticalAlignment="Center"
                       Content="只发布变更的文件" IsChecked="{Binding Setting.PublishChangedFileOnly}"/>
             <Button Grid.Row="5" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
