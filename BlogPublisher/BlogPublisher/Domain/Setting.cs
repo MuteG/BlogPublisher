@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Amazon.Runtime;
 using BlogPublisher.Annotations;
+using YamlDotNet.Core;
 using YamlDotNet.Serialization;
 
 namespace BlogPublisher.Domain
@@ -20,6 +21,7 @@ namespace BlogPublisher.Domain
         private string _cloudFrontDistributionId;
         private bool _publishChangedFileOnly = true;
         private bool _previewBeforePublish = false;
+        private bool _deleteRemovedFiles = true;
         private static Setting _instance;
 
         static Setting()
@@ -120,15 +122,15 @@ namespace BlogPublisher.Domain
                 try
                 {
                     var lines = File.ReadAllLines(AccessKeyFile);
-                    var headers = lines[0].Split(',').Select(h => h.ToUpper()).ToList();
+                    var headers = lines[0].Split(',').Select(h => h.Trim().ToUpperInvariant()).ToList();
                     var fields = lines[1].Split(',');
-                    var accessKeyId = fields[headers.IndexOf("ACCESS KEY ID")];
-                    var secretAccessKey = fields[headers.IndexOf("SECRET ACCESS KEY")];
+                    var accessKeyId = fields[headers.IndexOf("ACCESS KEY ID")].Trim();
+                    var secretAccessKey = fields[headers.IndexOf("SECRET ACCESS KEY")].Trim();
                     return new BasicAWSCredentials(accessKeyId, secretAccessKey);
                 }
-                catch
+                catch (Exception ex)
                 {
-                    throw new FileLoadException("访问秘钥文件读取失败，请检查文件内容。");
+                    throw new FileLoadException("访问密钥文件读取失败，请检查文件内容。", ex);
                 }
             }
         }
@@ -175,6 +177,20 @@ namespace BlogPublisher.Domain
             }   
         }
 
+        /// <summary>
+        /// 从 S3 删除本地已经不存在的文件
+        /// </summary>
+        [YamlMember]
+        public bool DeleteRemovedFiles
+        {
+            get => _deleteRemovedFiles;
+            set
+            {
+                _deleteRemovedFiles = value;
+                OnPropertyChanged();
+            }
+        }
+
         #endregion
 
         public event PropertyChangedEventHandler PropertyChanged;
@@ -190,6 +206,37 @@ namespace BlogPublisher.Domain
             return _instance;
         }
 
+        /// <summary>
+        /// 检查发布所需的设定项，不完整时抛出 <see cref="InvalidOperationException"/>
+        /// </summary>
+        public void Validate()
+        {
+            if (!File.Exists(AccessKeyFile))
+            {
+                throw new InvalidOperationException("没找到访问密钥文件，请重新选择。");
+            }
+
+            if (!Directory.Exists(LocalBlogDirectory))
+            {
+                throw new InvalidOperationException("没找到本地博客文件夹，请重新选择。");
+            }
+
+            if (string.IsNullOrWhiteSpace(S3Region))
+            {
+                throw new InvalidOperationException("请填写S3区域。");
+            }
+
+            if (string.IsNullOrWhiteSpace(S3BucketName))
+            {
+                throw new InvalidOperationException("请填写S3存储桶名称。");
+            }
+
+            if (string.IsNullOrWhiteSpace(CloudFrontDistributionId))
+            {
+                throw new InvalidOperationException("请填写CloudFront分配ID。");
+            }
+        }
+
         public void Save()
         {
             var folder = Path.GetDirectoryName(_configFile);
@@ -203,7 +250,19 @@ namespace BlogPublisher.Domain
 
         private void DeserializeSetting()
         {
-            var setting = DeserializeSetting<Setting>(_configFile);
+            Setting setting;
+            try
+            {
+                // 配置文件为空时反序列化结果为 null
+                setting = DeserializeSetting<Setting>(_configFile) ?? new Setting();
+            }
+            catch (YamlException)
+            {
+                // 配置文件损坏时备份原文件并使用默认设定，避免程序无法启动
+                File.Copy(_configFile, _configFile + ".bak", true);
+                setting = new Setting();
+            }
+
             AccessKeyFile = setting.AccessKeyFile;
             LocalBlogDirectory = setting.LocalBlogDirectory;
             S3Region = setting.S3Region;
@@ -211,6 +270,7 @@ namespace BlogPublisher.Domain
             CloudFrontDistributionId = setting.CloudFrontDistributionId;
             PublishChangedFileOnly = setting.PublishChangedFileOnly;
             PreviewBeforePublish = setting.PreviewBeforePublish;
+            DeleteRemovedFiles = setting.DeleteRemovedFiles;
         }
 
         private TSetting DeserializeSetting<TSetting>(string settingFile)
@@ -219,6 +279,7 @@ namespace BlogPublisher.Domain
             if (File.Exists(settingFile))
             {
                 var deserializer = new DeserializerBuilder()
+                    .IgnoreUnmatchedProperties()
                     .Build();
                 using var stream = new FileStream(settingFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                 using var reader = new StreamReader(stream, Encoding.UTF8);
